@@ -1,7 +1,14 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { MOOD_LIST, MOOD_TITLES, TRACKS } from '../data/mock';
 import type { MoodName, RepeatMode, ThemeMode, Track } from '../types';
 import { cycleRepeatMode, pickNextTrackIndex } from '../utils/playback';
+
+export interface IndexedTrack {
+  track: Track;
+  index: number;
+}
+
+export type TrackChangeDir = 'next' | 'prev' | null;
 
 interface PlayerContextValue {
   theme: ThemeMode;
@@ -20,23 +27,31 @@ interface PlayerContextValue {
   shuffle: boolean;
   repeat: RepeatMode;
   isLiked: boolean;
+  likedMap: Record<number, boolean>;
+  likedTracks: IndexedTrack[];
   mood: MoodName;
   gen: MoodName;
   heroTitle: string;
   moodMsg: string;
   pl: number;
   all: boolean;
+  isNowPlayingOpen: boolean;
+  lastChangeDir: TrackChangeDir;
+  trackChangeSeq: number;
+  openNowPlaying: (triggerEl?: HTMLElement | null) => void;
+  closeNowPlaying: () => void;
   setMood: (m: MoodName) => void;
   setMoodMsg: (msg: string) => void;
   setPl: (idx: number) => void;
   toggleAll: () => void;
   togglePlay: () => void;
-  pickTrack: (idx: number) => void;
+  pickTrack: (idx: number, dir?: TrackChangeDir) => void;
   handleNext: () => void;
   handlePrev: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   toggleLike: () => void;
+  toggleLikeTrack: (idx: number) => void;
   seek: (nextT: number) => void;
   setVolume: (nextVol: number) => void;
   toggleMute: () => void;
@@ -63,12 +78,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [moodMsg, setMoodMsg] = useState('');
   const [pl, setPl] = useState(-1);
   const [all, setAll] = useState(false);
+  const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
+  const [lastChangeDir, setLastChangeDir] = useState<TrackChangeDir>(null);
+  const [trackChangeSeq, setTrackChangeSeq] = useState(0);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   const dk = theme === 'dark';
   const txtMain = dk ? '#f3f6fc' : '#132238';
   const txtSub = dk ? '#9fb0c7' : '#475569';
   const accentColor = dk ? '#7dd3fc' : '#1d74b8';
   const finColor = dk ? '#7dd3fc' : '#1d74b8';
+
+  const likedTracks = useMemo<IndexedTrack[]>(
+    () =>
+      TRACKS.map((track, index) => ({ track, index })).filter(
+        ({ index }) => !!likedMap[index],
+      ),
+    [likedMap],
+  );
+
+  const notifyTrackChange = (dir: TrackChangeDir) => {
+    setLastChangeDir(dir);
+    setTrackChangeSeq((s) => s + 1);
+  };
 
   useEffect(() => {
     if (!playing) return undefined;
@@ -84,6 +116,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           setHistory((h) => [...h, cur].slice(-20));
           setCur(nxt);
+          notifyTrackChange('next');
           return 0;
         }
         return prevT + 0.25;
@@ -92,11 +125,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, [playing, cur, shuffle, repeat]);
 
-  const pickTrack = (idx: number) => {
+  const openNowPlaying = (triggerEl?: HTMLElement | null) => {
+    lastTriggerRef.current =
+      triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setIsNowPlayingOpen(true);
+  };
+
+  const closeNowPlaying = () => {
+    setIsNowPlayingOpen(false);
+    const trigger = lastTriggerRef.current;
+    lastTriggerRef.current = null;
+    if (trigger && typeof trigger.focus === 'function') {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  };
+
+  const pickTrack = (idx: number, dir?: TrackChangeDir) => {
     setHistory((h) => [...h, cur].slice(-20));
     setCur(idx);
     setT(0);
     setPlaying(true);
+    notifyTrackChange(dir ?? (idx >= cur ? 'next' : 'prev'));
   };
 
   const handleNext = () => {
@@ -105,6 +154,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCur(nxt);
     setT(0);
     setPlaying(true);
+    notifyTrackChange('next');
   };
 
   const handlePrev = () => {
@@ -119,11 +169,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCur(prevIdx);
       setT(0);
       setPlaying(true);
+      notifyTrackChange('prev');
       return;
     }
     setCur((cur + TRACKS.length - 1) % TRACKS.length);
     setT(0);
     setPlaying(true);
+    notifyTrackChange('prev');
   };
 
   const handleGenerate = () => {
@@ -134,6 +186,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCur(idx < 0 ? 0 : idx);
     setT(0);
     setPlaying(true);
+    notifyTrackChange('next');
   };
 
   const handlePlayHero = () => {
@@ -141,6 +194,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCur(idx < 0 ? 0 : idx);
     setT(0);
     setPlaying(true);
+    notifyTrackChange('next');
+  };
+
+  const toggleLikeTrack = (idx: number) => {
+    setLikedMap((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   const value: PlayerContextValue = {
@@ -160,12 +218,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     shuffle,
     repeat,
     isLiked: !!likedMap[cur],
+    likedMap,
+    likedTracks,
     mood,
     gen,
     heroTitle,
     moodMsg,
     pl,
     all,
+    isNowPlayingOpen,
+    lastChangeDir,
+    trackChangeSeq,
+    openNowPlaying,
+    closeNowPlaying,
     setMood: (m) => {
       setMoodState(m);
       setMoodMsg('');
@@ -179,7 +244,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     handlePrev,
     toggleShuffle: () => setShuffle((s) => !s),
     cycleRepeat: () => setRepeat((r) => cycleRepeatMode(r)),
-    toggleLike: () => setLikedMap((prev) => ({ ...prev, [cur]: !prev[cur] })),
+    toggleLike: () => toggleLikeTrack(cur),
+    toggleLikeTrack,
     seek: (nextT) => setT(nextT),
     setVolume: (nextVol) => {
       setVol(nextVol);

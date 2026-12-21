@@ -4,6 +4,7 @@ import { usePlayer } from '../../context/PlayerContext';
 import Header from './Header';
 import MobileNav from './MobileNav';
 import Sidebar from './Sidebar';
+import NowPlayingModal from '../player/NowPlayingModal';
 import PlayerBar from '../player/PlayerBar';
 
 export default function Layout() {
@@ -82,6 +83,7 @@ export default function Layout() {
       </main>
 
       <MobileNav />
+      <NowPlayingModal />
     </div>
   );
 }
